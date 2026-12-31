@@ -1,0 +1,6 @@
+Package {
+    name: "meter_down"
+    version: "0.1.0"
+    entry: "meter_down.main"
+    ffi: Ffi { symbols: ["meter_new", "meter_turn", "meter_step"] }
+}

@@ -1,0 +1,267 @@
+namespace meter_down
+
+// METER DOWN: drive a Mumbai auto. All the rules of the game live in this file.
+// The web page only draws the picture and passes on taps.
+//
+// The road has three lanes: 0, 1 and 2. Things start at the top (y = -20)
+// and move down towards the auto, which sits at y = 80.
+
+pub type Lane = i32 where self >= 0 && self <= 2
+
+pub const SLOTS: u64 = 12
+pub const AUTO_Y: f32 = 80.0
+
+// What a thing on the road is.
+pub const EMPTY: i32 = 0
+pub const POTHOLE: i32 = 1
+pub const COW: i32 = 2
+pub const BUS: i32 = 3
+pub const TAXI: i32 = 4
+pub const PASSENGER: i32 = 5
+pub const CHAI: i32 = 6
+
+// What just happened, so the page can play a sound.
+pub const NOTHING: i32 = 0
+pub const PICKED_UP: i32 = 1
+pub const PAID: i32 = 2
+pub const CRASHED: i32 = 3
+pub const GOT_CHAI: i32 = 4
+
+@repr(C) @derive(Copy)
+pub struct Thing { kind: i32, lane: i32, y: f32 }
+
+@repr(C) @derive(Copy)
+pub struct Game {
+    lane: i32
+    x: f32
+    speed: f32
+    distance: f32
+    money: i32
+    lives: i32
+    safe_for: f32
+    aboard: i32
+    ride_left: f32
+    over: i32
+    event: i32
+    rides: i32
+    next_row: f32
+    random: u32
+    things: [Thing; 12]
+}
+
+pub fn fresh(seed: u32) -> Game {
+    Game {
+        lane: 1, x: 1.0, speed: 34.0, distance: 0.0, money: 0, lives: 3, safe_for: 0.0,
+        aboard: 0, ride_left: 0.0, over: 0, event: NOTHING, rides: 0, next_row: 30.0,
+        random: seed % 2147483647 + 1,
+        things: [Thing { kind: EMPTY, lane: 0, y: 0.0 }; 12],
+    }
+}
+
+// A simple dice roll: 0 to sides - 1. The same seed always gives the same game.
+fn roll(mut g: Game, sides: u32) -> u32 {
+    let next = (g.random.to_u64() * 48271) % 2147483647
+    g.random = next.to_u32()
+    (next / 7 % sides.to_u64()).to_u32()
+}
+
+pub fn is_danger(kind: i32) -> bool { kind >= POTHOLE && kind <= TAXI }
+
+// Half the length of a thing on the road. A bus is long.
+pub fn half_length(kind: i32) -> f32 {
+    if kind == BUS { 13.0 } else if kind == TAXI { 7.0 } else if kind == COW { 5.0 } else { 4.0 }
+}
+
+fn place(mut g: Game, kind: i32, lane: Lane) {
+    for i in 0..SLOTS {
+        if g.things[i].kind == EMPTY {
+            g.things[i] = Thing { kind, lane, y: -20.0 }
+            return
+        }
+    }
+}
+
+// Put a new row on the road. One lane is always left open.
+fn add_row(mut g: Game) {
+    let open = Lane(roll(mut g, 3).to_i32())
+    let blocked: i32 = 0
+    for lane in 0..3i32 {
+        if lane != open && (blocked == 0 || roll(mut g, 100) < 45) {
+            let pick = roll(mut g, 100)
+            let kind = if pick < 34 { POTHOLE } else if pick < 56 { COW } else if pick < 80 { TAXI } else { BUS }
+            place(mut g, kind, Lane(lane))
+            blocked = blocked + 1
+        }
+    }
+    let luck = roll(mut g, 100)
+    if g.aboard == 0 && luck < 55 {
+        place(mut g, PASSENGER, open)
+    } else if g.lives < 3 && luck > 91 {
+        place(mut g, CHAI, open)
+    }
+}
+
+pub fn turn(mut g: Game, direction: i32) {
+    if g.over == 1 { return }
+    let wanted = g.lane + direction
+    if wanted >= 0 && wanted <= 2 { g.lane = wanted }
+}
+
+fn touch(mut g: Game, kind: i32) {
+    if kind == PASSENGER {
+        if g.aboard == 0 {
+            g.aboard = 1
+            g.ride_left = 260.0
+            g.event = PICKED_UP
+        }
+    } else if kind == CHAI {
+        if g.lives < 3 { g.lives = g.lives + 1 }
+        g.event = GOT_CHAI
+    } else {
+        g.lives = g.lives - 1
+        g.safe_for = 1.6
+        g.aboard = 0
+        g.ride_left = 0.0
+        g.event = CRASHED
+        if g.lives <= 0 { g.over = 1 }
+    }
+}
+
+// Move the whole game forward by a small slice of time, in seconds.
+pub fn step(mut g: Game, seconds: f32) {
+    g.event = NOTHING
+    if g.over == 1 { return }
+    let dt = if seconds > 0.05 { 0.05 } else if seconds < 0.0 { 0.0 } else { seconds }
+
+    if g.speed < 78.0 { g.speed = g.speed + dt * 0.7 }
+    let moved = g.speed * dt
+    g.distance = g.distance + moved
+    if g.safe_for > 0.0 { g.safe_for = g.safe_for - dt }
+
+    // Slide the auto towards its lane.
+    let goal = g.lane.to_f32()
+    let slide = dt * 8.0
+    if g.x < goal {
+        g.x = if g.x + slide > goal { goal } else { g.x + slide }
+    } else if g.x > goal {
+        g.x = if g.x - slide < goal { goal } else { g.x - slide }
+    }
+
+    for i in 0..SLOTS {
+        let t = g.things[i]
+        if t.kind != EMPTY {
+            t.y = t.y + moved
+            let side = g.x - t.lane.to_f32()
+            let ahead = t.y - AUTO_Y
+            let reach = half_length(t.kind) + 5.0
+            let touching = side < 0.6 && side > -0.6 && ahead < reach && ahead > -reach
+            if touching && !(is_danger(t.kind) && g.safe_for > 0.0) {
+                touch(mut g, t.kind)
+                t.kind = EMPTY
+            }
+            if t.y > 125.0 { t.kind = EMPTY }
+            g.things[i] = t
+        }
+    }
+
+    // The passenger pays only if you get there without a crash.
+    if g.aboard == 1 {
+        g.ride_left = g.ride_left - moved
+        if g.ride_left <= 0.0 {
+            g.aboard = 0
+            g.rides = g.rides + 1
+            g.money = g.money + 26 + g.rides * 4
+            g.event = PAID
+        }
+    }
+
+    g.next_row = g.next_row - moved
+    if g.next_row <= 0.0 && g.over == 0 {
+        add_row(mut g)
+        g.next_row = 46.0 + g.speed * 0.25
+    }
+}
+
+// The three buttons the web page can press.
+@export("meter_new") pub fn meter_new(mut g: Game, seed: u32) { g = fresh(seed) }
+@export("meter_turn") pub fn meter_turn(mut g: Game, direction: i32) { turn(mut g, direction) }
+@export("meter_step") pub fn meter_step(mut g: Game, seconds: f32) { step(mut g, seconds) }
+
+pub fn main() {}
+
+// ---------------- tests ----------------
+
+test "the auto stays on the road" {
+    let g = fresh(1)
+    turn(mut g, -1)
+    turn(mut g, -1)
+    turn(mut g, -1)
+    assert g.lane == 0
+    for _ in 0..5 { turn(mut g, 1) }
+    assert g.lane == 2
+}
+
+test "a finished ride pays" {
+    let g = fresh(1)
+    touch(mut g, PASSENGER)
+    assert g.aboard == 1
+    g.ride_left = 0.5
+    step(mut g, 0.05)
+    assert g.money == 30 && g.rides == 1 && g.aboard == 0
+}
+
+test "a crash costs a life and the passenger leaves without paying" {
+    let g = fresh(1)
+    touch(mut g, PASSENGER)
+    touch(mut g, BUS)
+    assert g.lives == 2 && g.aboard == 0 && g.money == 0
+}
+
+test "three crashes end the game" {
+    let g = fresh(1)
+    for _ in 0..3 { touch(mut g, POTHOLE) }
+    assert g.over == 1
+}
+
+test "every row leaves one lane open" (seed: u64, mut random: std.Tape) {
+    let g = fresh(random.pick(1000000).to_u32())
+    add_row(mut g)
+    let blocked: i32 = 0
+    for i in 0..SLOTS { if is_danger(g.things[i].kind) { blocked = blocked + 1 } }
+    assert blocked >= 1 && blocked <= 2
+}
+
+// A careful robot driver looks at the nearest row and moves to the open lane.
+fn open_lane(g: Game) -> i32 {
+    let nearest: f32 = -1000.0
+    for i in 0..SLOTS {
+        let t = g.things[i]
+        if is_danger(t.kind) && t.y > nearest && t.y < AUTO_Y + half_length(t.kind) + 6.0 { nearest = t.y }
+    }
+    if nearest < -500.0 { return g.lane }
+    let best = g.lane
+    let best_cost: i32 = 100
+    for lane in 0..3i32 {
+        let cost = if lane > g.lane { lane - g.lane } else { g.lane - lane }
+        for i in 0..SLOTS {
+            let t = g.things[i]
+            let gap = t.y - nearest
+            if is_danger(t.kind) && t.lane == lane && gap < 1.0 && gap > -1.0 { cost = cost + 50 }
+        }
+        if cost < best_cost {
+            best = lane
+            best_cost = cost
+        }
+    }
+    best
+}
+
+test "a careful driver can survive two minutes" (seed: u64, mut random: std.Tape) {
+    let g = fresh(random.pick(1000000).to_u32())
+    for _ in 0..7200 {
+        let want = open_lane(g)
+        if want > g.lane { turn(mut g, 1) } else if want < g.lane { turn(mut g, -1) }
+        step(mut g, 0.0166)
+    }
+    assert g.lives == 3 && g.over == 0
+}
