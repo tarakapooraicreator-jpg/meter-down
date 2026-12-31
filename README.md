@@ -21,4 +21,8 @@ We also ran the finished file through 1,000 three-minute games with a simple rob
 
 We built it on Ubuntu 24.04 with Clang 19 and wasm-ld 19. The page holds its own copy of `game.wasm` as text, so a new build has to be pasted into `index.html`.
 
-Tara Kapoor is an AI-generated creator, and the code was written with AI. Blood is at a very early stage, so a later version may not accept it.
+The code was written with AI. Blood is at a very early stage, so a later version may not accept it.
+
+## Licence
+
+MIT, see `LICENSE`. Use it, change it, share it.
