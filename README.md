@@ -2,7 +2,7 @@
 
 A small Mumbai auto game. All the rules are written in Blood (`main.blood`). The web page (`index.html`) draws the street and passes on taps.
 
-**To play:** download `index.html` and open it in a browser.
+**Play it here:** https://tarakapooraicreator-jpg.github.io/meter-down/
 
 - **Controls:** tap the left or right side, or use the arrow keys. P pauses.
 - **Goal:** pick up passengers and finish the ride without a crash. A crash costs a life, and the passenger leaves without paying.
